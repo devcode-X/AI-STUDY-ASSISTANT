@@ -1,0 +1,26 @@
+services:
+  # Backend API Service
+  - type: web
+    name: kapture-backend
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: PYTHON_VERSION
+        value: 3.11.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kapture-db
+          property: connectionString
+    healthCheckPath: /
+
+databases:
+  # PostgreSQL Database (optional - SQLite works but PostgreSQL is better for production)
+  - name: kapture-db
+    plan: free
+    databaseName: kapture
+    user: kapture_user
+
