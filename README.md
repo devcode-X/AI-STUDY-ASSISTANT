@@ -52,7 +52,7 @@ A multi-agent AI system that acts as a personalized study assistant. This applic
 
 1. Clone the repository:
 ```bash
-cd "gooner ai"
+cd "AI-SUDY-ASSISTANT"
 ```
 
 2. Create a virtual environment:
@@ -188,7 +188,7 @@ The frontend will be available at `http://localhost:3000`
 ## Project Structure
 
 ```
-gooner ai/
+AI-SUDY-ASSISTANT/
 ├── main.py                 # Backend FastAPI application
 ├── requirements.txt        # Python dependencies
 ├── .env.example           # Environment variables example
