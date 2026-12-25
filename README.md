@@ -1,104 +1,23 @@
-# 🎓 AI Study Assistant — 5-Agent LangGraph System for Personalized Learning
+# AI Study Assistant
 
-> Upload study material → 5 specialized AI agents collaborate to generate flashcards, quizzes, adaptive revision plans, and answer your conceptual doubts — all from your own documents.
+Turn a PDF, DOCX or EML file into practice questions, flashcards and a revision schedule. A React interface talks to a FastAPI service that extracts document text, stores it in SQLite and calls OpenAI for study tasks.
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-1C3C3C?style=flat-square)
-![LangChain](https://img.shields.io/badge/LangChain-RAG-1C3C3C?style=flat-square)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat-square&logo=streamlit&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
+## Run locally
 
----
+Use Python 3.12 and Node 22. Create and activate a virtual environment in the repository root.
 
-## 🎯 Overview
-
-AI Study Assistant is a **production-grade multi-agent AI system** built with **LangGraph** that orchestrates 5 specialized agents with persistent state, context-aware RAG pipelines, and structured tool calling. Upload a PDF or slide deck — the system does the rest.
-
----
-
-## 🤖 Agent Architecture
-
-```
-                    ┌─────────────────────────────┐
-                    │     Orchestrator Agent       │
-                    │  (LangGraph State Machine)   │
-                    └──┬──────┬──────┬──────┬──────┘
-                       │      │      │      │
-              ┌────────┘  ┌───┘  ┌───┘  ┌──┘
-              ▼           ▼      ▼      ▼
-        ┌──────────┐ ┌──────┐ ┌──────┐ ┌──────────┐ ┌──────────┐
-        │  Reader  │ │Flash │ │Quiz  │ │ Revision │ │   Q&A    │
-        │  Agent   │ │card  │ │Agent │ │  Planner │ │  Agent   │
-        └──────────┘ │Agent │ └──────┘ └──────────┘ └──────────┘
-                     └──────┘
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest tests -q
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
----
+In a second terminal run `cd frontend`, `npm ci` and `npm run dev`. Visit [localhost:3000](http://localhost:3000). Run `npm run build` inside frontend to check the production build.
 
-## ✨ Features
+The API starts without credentials. To enable generation and grading, set `OPENAI_API_KEY` in the backend environment and restart. Missing credentials return 503. Grading failures return 502 without recording a zero. The browser uses `VITE_API_URL` for a custom backend and the API accepts a comma-separated `CORS_ORIGINS` list.
 
-- 📖 **Reader Agent** — extracts and chunks PDFs, slides, handwritten notes
-- 🃏 **Flashcard Agent** — auto-generates concise Q/A pairs for spaced repetition
-- 📝 **Quiz Agent** — adaptive MCQs with difficulty scaling
-- 📅 **Revision Planner** — builds personalized study schedule based on weak areas
-- 💬 **Q&A Agent** — answers conceptual questions directly from your material (RAG)
-- 🔄 **Persistent State** — LangGraph checkpointing keeps context across sessions
-- 📊 **LLM Evaluation** — built-in evals measuring task completion and response quality
+## Data handling
 
----
+Uploads are limited to 10 MiB. The app stores extracted text in `study_assistant.db` by default. If upgrading an existing checkout, back up your database outside the repository before pulling. Use `DATABASE_URL` to change storage. The AI features send document excerpts to OpenAI and may incur charges.
 
-## 🛠️ Tech Stack
-
-| Component | Technology |
-|---|---|
-| Agent Orchestration | LangGraph |
-| RAG Pipeline | LangChain + FAISS |
-| LLM Backend | OpenAI GPT-4 |
-| Backend API | FastAPI + Pydantic |
-| Frontend | Streamlit |
-| Containerization | Docker |
-| Observability | LangSmith |
-
----
-
-## 🚀 Quick Start
-
-```bash
-git clone https://github.com/devcode-X/AI-STUDY-ASSISTANT
-cd AI-STUDY-ASSISTANT
-pip install -r requirements.txt
-
-# Set environment variables
-cp .env.example .env
-# Edit .env with your OPENAI_API_KEY and LANGSMITH_API_KEY
-
-# Run with Docker
-docker-compose up
-
-# Or run locally
-uvicorn backend.main:app --reload &
-streamlit run frontend/app.py
-```
-
----
-
-## 📁 Structure
-
-```
-AI-STUDY-ASSISTANT/
-├── agents/
-│   ├── reader.py          # Document ingestion agent
-│   ├── flashcard.py       # Flashcard generation agent
-│   ├── quiz.py            # Quiz generation agent
-│   ├── planner.py         # Revision scheduling agent
-│   └── qa.py              # RAG Q&A agent
-├── orchestrator/
-│   └── graph.py           # LangGraph state machine
-├── backend/
-│   └── main.py            # FastAPI routes
-├── frontend/
-│   └── app.py             # Streamlit UI
-├── docker-compose.yml
-└── requirements.txt
-```
+Use only trusted files and a private, single-user environment. The document list and study history have no account isolation. Add authentication, authorization, request limits and retention controls before public hosting. Historical deployment notes may describe earlier configurations. This guide covers the current entry points.

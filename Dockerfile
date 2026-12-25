@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend code
 COPY main.py .
-COPY .env* ./
+# Supply OPENAI_API_KEY at runtime only.
 
 # Expose backend port
 EXPOSE 8000

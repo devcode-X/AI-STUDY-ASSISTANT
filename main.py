@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 from datetime import datetime, timedelta
 
 # --- FastAPI Imports ---
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi import Depends, FastAPI, UploadFile, File, HTTPException, Body
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine, Column, String, Integer, Float, DateTime, Text, Boolean
@@ -250,7 +250,7 @@ class FlashcardGenerator:
     """
     def __init__(self):
         try:
-            self.client = OpenAI()
+            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
             raise
@@ -327,7 +327,7 @@ class QuizAgent:
     """
     def __init__(self):
         try:
-            self.client = OpenAI()
+            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
             self.accuracy_tracker = []
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
@@ -413,11 +413,17 @@ Here is the quiz to grade:
                 ]
             )
             results = json.loads(completion.choices[0].message.content)
-            self.track_results(results.get("results", []))
+            grades = results.get("results")
+            if not isinstance(grades, list) or len(grades) != len(quiz_data) or any(
+                not isinstance(g, dict) or type(g.get("is_correct")) is not bool
+                or not isinstance(g.get("feedback"), str) for g in grades
+            ):
+                raise ValueError("Incomplete grade response")
+            self.track_results(grades)
             return results.get("results", [])
         except Exception as e:
             logger.error(f"Failed to grade quiz: {e}")
-            return [{"is_correct": False, "feedback": "Error grading this question."}] * len(quiz_data)
+            raise HTTPException(502, "Grading unavailable. No score saved.") from e
 
     def track_results(self, results: List[Dict[str, any]]):
         """Logs a batch of results to the accuracy tracker."""
@@ -459,7 +465,7 @@ class DoubtAgent:
     """
     def __init__(self):
         try:
-            self.client = OpenAI()
+            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
             raise
@@ -525,7 +531,7 @@ class PlannerAgent:
     """
     def __init__(self):
         try:
-            self.client = OpenAI()
+            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
             raise
@@ -549,7 +555,7 @@ class PlannerAgent:
         else:
             exam_dt = datetime.now() + timedelta(days=30)
         
-        days_until_exam = (exam_dt - datetime.now()).days
+        days_until_exam = (exam_dt - datetime.now(exam_dt.tzinfo)).days
         days_until_exam = max(1, days_until_exam)
         
         system_prompt = """
@@ -724,7 +730,7 @@ app = FastAPI(title="Study Agent API")
 # This is required to allow your HTML frontend to call the backend.
 # For production, set CORS_ORIGINS environment variable (comma-separated URLs)
 # For development, defaults to allowing all origins
-cors_origins_env = os.getenv("CORS_ORIGINS", "*")
+cors_origins_env = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
 if cors_origins_env == "*":
     origins = ["*"]
 else:
@@ -733,11 +739,16 @@ else:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],  # Allows all methods (GET, POST, etc.)
     allow_headers=["*"],
 )
 # --- END OF CORS SECTION ---
+
+
+def require_ai():
+    if not os.getenv("OPENAI_API_KEY"):
+        raise HTTPException(503, "Set OPENAI_API_KEY and restart to enable AI features.")
 
 
 # --- Global Agent Instances ---
@@ -822,7 +833,7 @@ class PlanResponse(BaseModel):
     days_until_exam: int
 
 class TopicAnalysisResponse(BaseModel):
-    topics: List[Dict[str, str]]
+    topics: List[Dict[str, str | int | float]]
 
 class PerformanceStatsResponse(BaseModel):
     document_id: str
@@ -855,17 +866,25 @@ def upload_document(file: UploadFile = File(...)):
     Upload a .pdf, .docx, or .eml file.
     Extracts the text and returns a `context_id` for use with other endpoints.
     """
-    db_session = next(get_db())
+    db_session = SessionLocal()
     temp_file_path = None
     try:
         logger.info(f"Starting upload for file: {file.filename}, size: {file.size}")
         
         # Read file content
-        file_content = file.file.read()
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in {".pdf", ".docx", ".eml"}:
+            raise HTTPException(415, "Choose a PDF, DOCX or EML file.")
+        limit = 10 * 1024 * 1024
+        file_content = file.file.read(limit + 1)
+        if len(file_content) > limit:
+            raise HTTPException(413, "Maximum upload size is 10 MiB.")
+        if not file_content:
+            raise HTTPException(400, "Empty file.")
         logger.info(f"File read successfully, size: {len(file_content)} bytes")
         
         # Save to temporary file
-        with tempfile.NamedTemporaryFile(delete=False, suffix=file.filename) as temp_f:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_f:
             temp_f.write(file_content)
             temp_file_path = temp_f.name
         
@@ -918,16 +937,16 @@ def upload_document(file: UploadFile = File(...)):
                 os.unlink(temp_file_path)
             except:
                 pass
-        raise HTTPException(status_code=500, detail=f"An error occurred while processing the file: {str(e)}")
+        raise HTTPException(status_code=500, detail="Document processing failed.")
     finally:
         db_session.close()
 
-@app.post("/flashcards", response_model=FlashcardResponse, summary="Generate Flashcards")
+@app.post("/flashcards", dependencies=[Depends(require_ai)], response_model=FlashcardResponse, summary="Generate Flashcards")
 def get_flashcards(request: ContextIDRequest):
     """
     Generates flashcards from an uploaded document's text.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
         text = get_context_text(request.context_id, db)
         flashcards = flashcard_gen.generate(text[:MAX_TEXT_FOR_AI])
@@ -946,12 +965,12 @@ def get_flashcards(request: ContextIDRequest):
     finally:
         db.close()
 
-@app.post("/quiz/generate", response_model=QuizResponse, summary="Generate a Quiz")
+@app.post("/quiz/generate", dependencies=[Depends(require_ai)], response_model=QuizResponse, summary="Generate a Quiz")
 def generate_quiz(request: GenerateQuizRequest):
     """
     Generates a quiz with a specific difficulty from the document's text.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
         text = get_context_text(request.context_id, db)
         quiz = quiz_agent.generate_quiz(
@@ -963,13 +982,16 @@ def generate_quiz(request: GenerateQuizRequest):
     finally:
         db.close()
 
-@app.post("/quiz/grade", response_model=GradeResponse, summary="Grade a Quiz")
+@app.post("/quiz/grade", dependencies=[Depends(require_ai)], response_model=GradeResponse, summary="Grade a Quiz")
 def grade_quiz(request: GradeQuizRequest):
     """
     Grades a completed quiz and saves results to database.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
+        if not request.quiz_data or len(request.quiz_data) != len(request.user_answers):
+            raise HTTPException(422, "Provide one answer for each question.")
+        get_context_text(request.context_id, db)
         results = quiz_agent.grade_quiz(
             quiz_data=[item.model_dump() for item in request.quiz_data],
             user_answers=request.user_answers
@@ -993,12 +1015,12 @@ def grade_quiz(request: GradeQuizRequest):
     finally:
         db.close()
 
-@app.post("/doubt", response_model=DoubtResponse, summary="Ask a Contextual Question")
+@app.post("/doubt", dependencies=[Depends(require_ai)], response_model=DoubtResponse, summary="Ask a Contextual Question")
 def ask_doubt(request: AskDoubtRequest):
     """
     Asks a "doubt" question about the document's content.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
         text = get_context_text(request.context_id, db)
         answer = doubt_agent.ask_question(
@@ -1009,12 +1031,12 @@ def ask_doubt(request: AskDoubtRequest):
     finally:
         db.close()
 
-@app.post("/planner/create", response_model=PlanResponse, summary="Create Revision Plan")
+@app.post("/planner/create", dependencies=[Depends(require_ai)], response_model=PlanResponse, summary="Create Revision Plan")
 def create_revision_plan(request: CreatePlanRequest):
     """
     Creates a revision plan based on the document and optional exam date.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
         text = get_context_text(request.context_id, db)
         
@@ -1050,12 +1072,12 @@ def create_revision_plan(request: CreatePlanRequest):
     finally:
         db.close()
 
-@app.post("/planner/topics", response_model=TopicAnalysisResponse, summary="Analyze Topics")
+@app.post("/planner/topics", dependencies=[Depends(require_ai)], response_model=TopicAnalysisResponse, summary="Analyze Topics")
 def analyze_topics(request: ContextIDRequest):
     """
     Analyzes the document and extracts topics with their importance.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
         text = get_context_text(request.context_id, db)
         topics = planner_agent.get_topic_analysis(text[:MAX_TEXT_FOR_AI])
@@ -1068,7 +1090,7 @@ def get_performance_stats(context_id: str):
     """
     Gets performance statistics for a document.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
         # Quiz results
         quiz_results = db.query(QuizResult).filter(QuizResult.document_id == context_id).all()
@@ -1107,7 +1129,7 @@ def list_documents():
     """
     Lists all uploaded documents.
     """
-    db = next(get_db())
+    db = SessionLocal()
     try:
         documents = db.query(Document).all()
         return [{
