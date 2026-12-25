@@ -3,3 +3,9 @@
 !requirements.txt
 !Dockerfile
 !harness.py
+!Dockerfile.cpu
+!gateway.py
+!local_study.py
+!server_ui/
+!cpu-requirements.txt
+!fetch_models.py

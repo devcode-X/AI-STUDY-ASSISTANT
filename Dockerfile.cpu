@@ -1,0 +1,19 @@
+FROM python:3.12-slim-trixie AS models
+WORKDIR /srv
+COPY fetch_models.py .
+RUN python fetch_models.py && mkdir cpu && tar -xzf cpu.tar.gz --strip-components=1 -C cpu
+
+FROM python:3.12-slim-trixie
+ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LD_LIBRARY_PATH=/srv/cpu
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 libstdc++6 && rm -rf /var/lib/apt/lists/*
+WORKDIR /srv/AI-STUDY-ASSISTANT
+COPY cpu-requirements.txt .
+RUN pip install --no-cache-dir --only-binary=:all: -r cpu-requirements.txt
+COPY --from=models /srv/cpu /srv/cpu
+COPY --from=models /srv/study.gguf /srv/study.gguf
+COPY --from=models /srv/deepfake-ai /srv/deepfake-ai
+COPY gateway.py local_study.py harness.py ./
+COPY server_ui/ server_ui/
+USER 10001
+RUN python -c "from local_study import select; assert select(['Plants use sunlight.'], 'What do plants use?') == 0"
+CMD ["sh", "-c", "exec uvicorn gateway:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --limit-concurrency 16 --no-access-log"]

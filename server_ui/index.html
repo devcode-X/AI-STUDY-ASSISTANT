@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Study desk · Devcode X</title><link rel="stylesheet" href="/ui/style.css">
+<main><header><strong>Devcode X</strong> &nbsp; / &nbsp; CPU inference</header>
+<h1>Study desk</h1><p>SmolLM2 ranks passages from your notes. Practice with their exact wording.</p>
+<form id="notes">
+<label>Study notes<textarea name="text" required minlength="8" maxlength="8000" rows="6" placeholder="Paste a few paragraphs here…"></textarea></label>
+<label>Exercise<select name="task"><option value="questions">Fill in the blanks</option><option value="flashcards">Flashcards</option><option value="topics">Key topics</option><option value="plan">Revision plan</option><option value="answer">Find an answer</option><option value="results">Check exact recall</option></select></label>
+<label hidden>Question<input name="question" maxlength="300"></label>
+<label hidden>Your answer (exact sentence)<input name="response" maxlength="1000"></label>
+<p>Only send notes you can share. The server processes them temporarily.</p>
+<button>Start exercise →</button><section aria-live="polite"></section></form>
+<details><summary>Deepfake AI · Check a portrait</summary>
+<form id="image"><p>Choose a still JPEG, PNG or WebP up to 5 MiB and 4 megapixels. The server analyzes the largest face. A model score cannot prove authenticity.</p>
+<label>Portrait<input type="file" name="file" accept="image/jpeg,image/png,image/webp" required></label>
+<label><input type="checkbox" required> I have permission to send this image for temporary analysis.</label>
+<button>Analyze portrait →</button><section aria-live="polite"></section></form></details>
+<footer><a href="https://devcode-x.github.io/AI-STUDY-ASSISTANT/">Study in your browser</a> · <a href="https://devcode-x.github.io/deepfake-ai/">Analyze privately</a></footer>
+</main><script src="/ui/app.js"></script></html>

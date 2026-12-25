@@ -75,6 +75,11 @@ _tasks = {"questions": batch(Card), "flashcards": batch(Card),
           "plan": Plan, "answer": Answer}
 
 
+class LocalProvider:
+    def generate(self, task, material):
+        raise NotImplementedError
+
+
 def run(client, task, system, material, *, source="", count=None):
     if task not in _tasks:
         raise HTTPException(400, "Unsupported study task.")
@@ -88,12 +93,15 @@ def run(client, task, system, material, *, source="", count=None):
             raise HTTPException(429, "Study budget reached. Try again in one minute.")
         _history.append(now)
     try:
-        completion = client.chat.completions.create(
-            model="gpt-4o-mini", timeout=30, max_completion_tokens=3500, store=False,
-            response_format={"type": "json_object"},
-            messages=[{"role": "system", "content": system + _policy},
-                      {"role": "user", "content": material}])
-        raw = completion.choices[0].message.content
+        if isinstance(client, LocalProvider):
+            raw = client.generate(task, material)
+        else:
+            completion = client.chat.completions.create(
+                model="gpt-4o-mini", timeout=30, max_completion_tokens=3500, store=False,
+                response_format={"type": "json_object"},
+                messages=[{"role": "system", "content": system + _policy},
+                          {"role": "user", "content": material}])
+            raw = completion.choices[0].message.content
         if not raw or len(raw) > 32000 or _sensitive.search(raw):
             raise ValueError
         if task == "answer":
