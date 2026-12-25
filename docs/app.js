@@ -105,7 +105,10 @@ $('file').onchange=async()=>{
 }
 function cards(i=0){
  const c=deck[i];show('Card '+(i+1)+' of '+deck.length,c.prompt)
- button('Reveal answer',()=>{show(c.answer,c.source);button('Next card →',()=>cards((i+1)%deck.length))})
+ button('Reveal answer',()=>{
+  show(c.answer===c.source?'Answer':c.answer,c.source)
+  button('Next card →',()=>cards((i+1)%deck.length))
+ })
 }
 function quiz(i=0,score=0,missed=[]){
  if(i===deck.length){

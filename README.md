@@ -1,10 +1,14 @@
 # AI Study Assistant
 
-Turn a PDF, DOCX or EML file into practice questions, flashcards and a revision schedule. A React interface talks to a FastAPI service that extracts document text, stores it in SQLite and calls OpenAI for study tasks.
+[Open Study Assistant](https://devcode-x.github.io/AI-STUDY-ASSISTANT/) · [Render app](https://devcodex-ai.onrender.com/) · [API health](https://devcodex-ai.onrender.com/health)
 
-## Browser edition
+Choose **Try a sample**, select **AI · Find an answer**, ask “What absorbs light?” and press **Send to Render**. Compare the returned sentence with the source. The Pages app also offers flashcards, fill-in-the-blank questions, key topics, revision plans and exact recall checks.
 
-[Study privately in your browser](https://devcode-x.github.io/AI-STUDY-ASSISTANT/). Import text, PDF or DOCX. A bounded, extractive workflow creates up to 12 cards, scores recall answers, schedules revision and retrieves matching passages. No account, API keys or cloud inference. Use the activity panel to inspect tool selections. Run `node tests/browser.mjs` for local checks. Vendored PDF.js 5.4.624 and fflate 0.8.2 licenses are in docs.
+## Privacy and processing
+
+- **Private** is the default. The browser extracts PDF, DOCX, Markdown or text, builds up to 12 cards and provides quizzes, scheduling and evidence search. No notes are uploaded.
+- **AI** sends up to 8,000 characters of extracted text and the relevant question or response to `https://devcodex-ai.onrender.com/api/study` on submission. The original file stays on your device. Avoid private information. A sleeping instance may take a minute to wake up. Retry later if busy.
+- Run `node tests/browser.mjs` for local checks. The Pages source lives in `docs/`, including PDF.js and fflate licenses. The original React, SQLite and OpenAI edition is separate.
 
 ## CPU server edition
 
@@ -50,4 +54,4 @@ Six study tasks use a shared harness. Each request permits one model call, no mo
 
 The API associates each new document with an anonymous, HTTP-only session cookie. Use localhost for both servers. API clients must retain their cookie. Losing the cookie ends access to prior uploads. Existing database rows without ownership metadata remain hidden. Re-import trusted source files if needed.
 
-Keep the Python server private. Session separation and heuristic screening cannot replace user authentication, a production rate limiter, malware scanning or retention controls. Do not submit confidential material. The public Pages edition has no connection to this database or provider key.
+Keep the original database-backed Python server private. Session separation and heuristic screening cannot replace user authentication, a production rate limiter, malware scanning or retention controls. The public Pages edition connects only to the stateless CPU gateway for AI mode.
