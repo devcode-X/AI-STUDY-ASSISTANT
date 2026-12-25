@@ -33,7 +33,7 @@ def select(lines, query):
             [str(CLI), "-m", str(MODEL), "-t", "1", "-n", "1", "-c", "3072", "-b", "64",
              "--no-warmup", "--no-display-prompt", "--no-escape", "-no-cnv", "--temp", "0",
              "--grammar", f"root ::= [{digits}]", "-f", str(path)],
-            capture_output=True, check=True, timeout=55, stdin=subprocess.DEVNULL)
+            capture_output=True, check=True, timeout=30, stdin=subprocess.DEVNULL)
     digit = result.stdout.decode().strip()
     if len(digit) != 1 or digit not in digits:
         raise ValueError

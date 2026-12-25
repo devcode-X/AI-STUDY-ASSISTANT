@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: docker build -t study -f Dockerfile.cpu .
@@ -21,5 +21,5 @@ jobs:
           trap 'docker logs study; docker exec study cat /sys/fs/cgroup/memory.peak || true; docker rm -f study' EXIT
           url=https://raw.githubusercontent.com/devcode-X/deepfake-ai/78acb81d9017fca694f6f9cb0847952e46cfaafc/tmp_test
           for file in lena.jpg blank.jpg; do curl -fsSL --retry 3 "$url/$file" -o "$file"; done
-          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/health
+          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8000/health
           python tests/smoke_cpu.py http://127.0.0.1:8000 lena.jpg blank.jpg
