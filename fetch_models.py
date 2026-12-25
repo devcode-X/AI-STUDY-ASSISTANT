@@ -8,8 +8,17 @@ from shutil import copyfileobj
 def fetch(url, name, digest):
     path = Path(name)
     path.parent.mkdir(exist_ok=True, parents=True)
-    with urlopen(url, timeout=120) as response, path.open("wb") as output:
-        copyfileobj(response, output)
+    from time import sleep
+    from urllib.error import HTTPError, URLError
+    for attempt in range(5):
+        try:
+            with urlopen(url, timeout=120) as response, path.open("wb") as output:
+                copyfileobj(response, output)
+            break
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if attempt == 4 or (isinstance(exc, HTTPError) and exc.code < 500 and exc.code != 429):
+                raise
+            sleep(2 ** (attempt + 1))
     with path.open("rb") as data:
         if hashlib.file_digest(data, "sha256").hexdigest() != digest:
             raise ValueError(f"Checksum mismatch for {name}")
