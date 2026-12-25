@@ -65,4 +65,18 @@ assert scores["label"] == ("FAKE" if a > .8 else "REAL" if a < .2 else "INCONCLU
 print("Fixture fake score", a)
 image(Path(blank).read_bytes(), 400)
 image(b"broken", 400)
+headers = {"Origin": origin, "Content-Type": "application/json"}
+def post(path, data, expected=200):
+    return request(path, json.dumps(data).encode(), expected, headers)
+
+topics = post("/api/disaster", {"text": "We need food and clean water after the flood."})["topics"]
+assert {"food", "water", "floods"} <= {t["label"] for t in topics}
+assert all(t["evidence"] for t in topics)
+post("/api/disaster", {"text": "123456789"}, 422)
+case = dict(reason="ISSUER_DOWN", status="active", amount=999, tenure=12,
+            successes=11, failures=1, retries=0, days=30)
+prediction = post("/api/vasuli", case)
+assert 0 <= prediction["score"] <= 1 and prediction["execution"] is False
+assert "Blocked" in post("/api/vasuli", dict(case, status="closed"))["policy"]
+post("/api/vasuli", dict(case, customer_id="test"), 422)
 print("CPU smoke checks passed")

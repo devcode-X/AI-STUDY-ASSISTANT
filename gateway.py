@@ -23,6 +23,12 @@ slot = asyncio.Lock()
 calls = deque()
 PAGES = "https://devcode-x.github.io"
 
+# Docker supplies only pinned, verified modules and model assets.
+from extensions.app import disaster_api
+from extensions.risk_detector import vasuli_api
+app.include_router(disaster_api.router)
+app.include_router(vasuli_api.router)
+
 
 class Study(harness.Strict):
     task: Literal["questions", "flashcards", "answer", "topics", "plan", "results"]
@@ -91,7 +97,8 @@ def assets(asset: Literal["app.js", "style.css"]):
 def health():
     if not all(path.is_file() for path in (CLI, MODEL, DETECTOR / "docs/model.onnx")):
         return error(503, "Missing model assets.")
-    return {"status": "ok", "models": ["SmolLM2-135M-Instruct", "ONNX Runtime CPU"],
+    return {"status": "ok", "models": ["SmolLM2-135M-Instruct", "ONNX Runtime CPU",
+                                      "Disaster TF-IDF", "Vasuli gradient boosting"],
             "classes": ["Real", "Fake"]}
 
 

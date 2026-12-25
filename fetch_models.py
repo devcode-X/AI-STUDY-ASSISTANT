@@ -28,3 +28,14 @@ if __name__ == "__main__":
         "docs/model.onnx": "5ff8e82ac798012af4fbb9072a2ce5322d98b7b81dd3861c4b04ad8f8d88f79b",
     }.items():
         fetch(base + name, "deepfake-ai/" + name, digest)
+
+    disaster = "AIDISASTERMANAGEMENT/11218e93957434414d7017d1af6db5a6797b9de2"
+    vasuli = "financial-payment-recovery/e0572ee256e8d40fa601f20f3dd1f66f36462860"
+    for repo, name, digest in [
+        (disaster, "app/disaster_api.py", "ccb1246ee491b70f052023093896b42cc8b6cc50eab60b8a975ec5630e4fd121"),
+        (disaster, "docs/weights.bin", "aacdd29ab82421558779eed9682eccdf721b58fd4f696cb2a926ff345935526d"),
+        (disaster, "docs/model.json", "2703341d106b7aad8c339ec2dbae89f7164cbc398433fd25473645a4fc504035"),
+        (vasuli, "risk_detector/ensemble.json", "434c3a66824e1bffd2f05d9720779d0bdb9c636cbe057ef12f2553d9b793bd8b"),
+        (vasuli, "risk_detector/vasuli_api.py", "9c292fb68e36010929dcd00593877dfe09984ce0b053ed1c416a909914555f04"),
+    ]:
+        fetch(f"https://raw.githubusercontent.com/devcode-X/{repo}/{name}", "extensions/" + name, digest)

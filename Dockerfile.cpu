@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir --only-binary=:all: -r cpu-requirements.txt
 COPY --from=models /srv/cpu /srv/cpu
 COPY --from=models /srv/study.gguf /srv/study.gguf
 COPY --from=models /srv/deepfake-ai /srv/deepfake-ai
+COPY --from=models /srv/extensions ./extensions
 COPY gateway.py local_study.py harness.py ./
 COPY server_ui/ server_ui/
 USER 10001
