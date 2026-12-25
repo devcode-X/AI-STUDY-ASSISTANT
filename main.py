@@ -2,6 +2,10 @@ import os
 import json
 import logging
 import openai
+import harness
+import io
+import zipfile
+from typing import Literal
 from openai import OpenAI
 import tempfile
 from pathlib import Path
@@ -60,14 +64,14 @@ class DocumentTextExtractor:
         try:
             num_cols = max(len(row) for row in table_data if row)
             markdown_lines = []
-            
+
             header = [(cell if cell is not None else "") for cell in table_data[0]]
             header += [""] * (num_cols - len(header))
             markdown_lines.append(
                 "| " + " | ".join(str(cell).replace("|", "\\|") for cell in header) + " |"
             )
             markdown_lines.append("|" + "|".join(["---"] * num_cols) + "|")
-            
+
             for row in table_data[1:]:
                 if not row: continue
                 row = [(cell if cell is not None else "") for cell in row]
@@ -94,7 +98,7 @@ class DocumentTextExtractor:
             parsed = urlparse(url)
             if parsed.scheme not in ('http', 'https'):
                 raise ValueError(f"Unsupported URL scheme: {parsed.scheme}")
-            
+
             response = requests.get(
                 url,
                 timeout=self.request_timeout,
@@ -102,11 +106,11 @@ class DocumentTextExtractor:
                 allow_redirects=True
             )
             response.raise_for_status()
-            
+
             content_length = response.headers.get('content-length')
             if content_length and int(content_length) > self.max_file_size:
                 raise ValueError(f"File too large: {content_length} bytes")
-            
+
             file_extension = Path(parsed.path).suffix.lower().lstrip('.')
             if not file_extension:
                 content_type = response.headers.get('content-type', '')
@@ -116,12 +120,12 @@ class DocumentTextExtractor:
                     'message/rfc822': 'eml'
                 }
                 file_extension = ext_map.get(content_type.split(';')[0], 'bin')
-            
+
             temp_file = tempfile.NamedTemporaryFile(
                 delete=False,
                 suffix=f".{file_extension}"
             )
-            
+
             downloaded_size = 0
             for chunk in response.iter_content(chunk_size=8192):
                 downloaded_size += len(chunk)
@@ -130,11 +134,11 @@ class DocumentTextExtractor:
                     os.unlink(temp_file.name)
                     raise ValueError(f"File exceeds maximum size: {self.max_file_size}")
                 temp_file.write(chunk)
-            
+
             temp_file.close()
             logger.info(f"Downloaded {downloaded_size} bytes to {temp_file.name}")
             return Path(temp_file.name)
-            
+
         except requests.RequestException as e:
             logger.error(f"Failed to download {url}: {e}")
             raise
@@ -216,14 +220,14 @@ class DocumentTextExtractor:
                 local_path = Path(source)
                 if not local_path.exists():
                     raise FileNotFoundError(f"File not found: {source}")
-            
+
             file_extension = local_path.suffix.lower().lstrip('.')
             if file_extension not in self.SUPPORTED_FORMATS:
                 raise ValueError(
                     f"Unsupported file type: {file_extension}. "
                     f"Supported: {', '.join(self.SUPPORTED_FORMATS)}"
                 )
-            
+
             logger.info(f"Extracting text from {file_extension.upper()} file")
             if file_extension == 'pdf':
                 full_text = self._extract_pdf(local_path)
@@ -233,9 +237,9 @@ class DocumentTextExtractor:
                 full_text = self._extract_eml(local_path)
             else:
                 raise ValueError(f"Unsupported file type: {file_extension}")
-            
+
             return full_text.strip()
-            
+
         finally:
             if temp_file and temp_file.exists():
                 try:
@@ -250,7 +254,7 @@ class FlashcardGenerator:
     """
     def __init__(self):
         try:
-            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
+            self.client = OpenAI(max_retries=0, timeout=30) if os.getenv("OPENAI_API_KEY") else None
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
             raise
@@ -285,50 +289,20 @@ following the JSON format described in your instructions.
         if not text or not text.strip():
             logger.warning("No text provided to generate flashcards.")
             return []
-            
-        system_prompt, user_prompt = self._create_prompt(text)
-        
-        try:
-            logger.info("Sending request to OpenAI API to generate flashcards...")
-            completion = self.client.chat.completions.create(
-                model="gpt-4o-mini", 
-                response_format={"type": "json_object"}, 
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            )
-            response_content = completion.choices[0].message.content
-            data = json.loads(response_content)
-            flashcards = data.get("flashcards", [])
-            
-            if not flashcards:
-                logger.warning("OpenAI response was valid JSON but contained no flashcards.")
-                return []
-                
-            logger.info(f"Successfully generated {len(flashcards)} flashcards.")
-            return flashcards
 
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to decode JSON from OpenAI response: {e}")
-            logger.error(f"Raw response: {response_content}")
-            return []
-        except openai.OpenAIError as e:
-            logger.error(f"An error occurred with the OpenAI API: {e}")
-            return []
-        except Exception as e:
-            logger.error(f"An unexpected error occurred during flashcard generation: {e}")
-            return []
+        system_prompt, user_prompt = self._create_prompt(text)
+
+        return harness.run(self.client, "flashcards", system_prompt, user_prompt)["flashcards"]
 
 class QuizAgent:
     """
     Generates quizzes and grades them in a single batch.
-    Tracks accuracy and adjusts difficulty.
+
     """
     def __init__(self):
         try:
-            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
-            self.accuracy_tracker = []
+            self.client = OpenAI(max_retries=0, timeout=30) if os.getenv("OPENAI_API_KEY") else None
+
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
             raise
@@ -336,7 +310,7 @@ class QuizAgent:
     def generate_quiz(self, context: str, difficulty: str = "Easy", num_questions: int = 5) -> List[Dict[str, str]]:
         """Generates a new quiz from the context text. (1 API Call)"""
         logger.info(f"Generating a {difficulty} quiz with {num_questions} questions...")
-        
+
         system_prompt = f"""
 You are an expert quiz designer. Your task is to create a {num_questions}-question
 quiz based on the provided text. The difficulty must be {difficulty}.
@@ -355,30 +329,13 @@ Here is the text to analyze:
 {context}
 --- TEXT END ---
 """
-        try:
-            completion = self.client.chat.completions.create(
-                model="gpt-4o-mini", 
-                response_format={"type": "json_object"}, 
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            )
-            data = json.loads(completion.choices[0].message.content)
-            quiz = data.get("questions", [])
-            if not quiz:
-                logger.warning("OpenAI response was valid JSON but contained no questions.")
-                return []
-            logger.info(f"Successfully generated {len(quiz)} questions.")
-            return quiz
-        except Exception as e:
-            logger.error(f"Failed to generate quiz: {e}")
-            return []
+        return harness.run(self.client, "questions", system_prompt, user_prompt,
+                           count=num_questions)["questions"]
 
     def grade_quiz(self, quiz_data: List[Dict[str, str]], user_answers: List[str]) -> List[Dict[str, any]]:
         """Grades an entire quiz in a single batch. (1 API Call)"""
         logger.info("Grading quiz in a single batch...")
-        
+
         grading_data = []
         for i, item in enumerate(quiz_data):
             grading_data.append({
@@ -386,7 +343,7 @@ Here is the text to analyze:
                 "correct_answer": item['a'],
                 "user_answer": user_answers[i] if i < len(user_answers) else ""
             })
-            
+
         system_prompt = """
 You are a strict but fair teaching assistant. Your job is to evaluate a
 student's quiz answers. You will be given a JSON list of quiz items.
@@ -403,61 +360,8 @@ each question, in the *same order*. Each object must have two keys:
 Here is the quiz to grade:
 {json.dumps(grading_data, indent=2)}
 """
-        try:
-            completion = self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            )
-            results = json.loads(completion.choices[0].message.content)
-            grades = results.get("results")
-            if not isinstance(grades, list) or len(grades) != len(quiz_data) or any(
-                not isinstance(g, dict) or type(g.get("is_correct")) is not bool
-                or not isinstance(g.get("feedback"), str) for g in grades
-            ):
-                raise ValueError("Incomplete grade response")
-            self.track_results(grades)
-            return results.get("results", [])
-        except Exception as e:
-            logger.error(f"Failed to grade quiz: {e}")
-            raise HTTPException(502, "Grading unavailable. No score saved.") from e
-
-    def track_results(self, results: List[Dict[str, any]]):
-        """Logs a batch of results to the accuracy tracker."""
-        for item in results:
-            self.accuracy_tracker.append(item.get("is_correct", False))
-        logger.info(f"Logged {len(results)} new results to tracker.")
-
-    def get_next_difficulty(self, current_difficulty: str) -> str:
-        """Analyzes the accuracy tracker and suggests the next difficulty."""
-        if not self.accuracy_tracker:
-            logger.info("No accuracy data, starting fresh.")
-            return "Easy"
-            
-        score = sum(self.accuracy_tracker) / len(self.accuracy_tracker)
-        self.accuracy_tracker.clear()
-        logger.info(f"Quiz complete. Score: {score*100:.0f}%")
-        
-        if score > 0.8:
-            if current_difficulty == "Easy":
-                next_level = "Medium"
-            else:
-                next_level = "Hard"
-            logger.info("Great job! Increasing difficulty.")
-        elif score < 0.5:
-            if current_difficulty == "Hard":
-                next_level = "Medium"
-            else:
-                next_level = "Easy"
-            logger.info("Let's review. Decreasing difficulty.")
-        else:
-            next_level = current_difficulty
-            logger.info("Good work. Staying at this difficulty.")
-            
-        return next_level
+        return harness.run(self.client, "results", system_prompt, user_prompt,
+                           count=len(quiz_data))["results"]
 
 class DoubtAgent:
     """
@@ -465,7 +369,7 @@ class DoubtAgent:
     """
     def __init__(self):
         try:
-            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
+            self.client = OpenAI(max_retries=0, timeout=30) if os.getenv("OPENAI_API_KEY") else None
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
             raise
@@ -478,8 +382,8 @@ class DoubtAgent:
         if not question:
             return {"answer": "Error: No question was asked.", "reference": ""}
 
-        logger.info(f"Asking contextual question: {question[:50]}...")
-        
+
+
         system_prompt = """
 You are an expert tutor and study assistant. Your job is to answer the
 student's question based *only* on the provided [Context].
@@ -507,23 +411,7 @@ student's question based *only* on the provided [Context].
 [Question]:
 {question}
 """
-        try:
-            completion = self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            )
-            data = json.loads(completion.choices[0].message.content)
-            return data
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to decode JSON from OpenAI: {e}")
-            return {"answer": "Error: Failed to get a valid response from AI.", "reference": ""}
-        except openai.OpenAIError as e:
-            logger.error(f"OpenAI API error: {e}")
-            return {"answer": f"Error: {e}", "reference": ""}
+        return harness.run(self.client, "answer", system_prompt, user_prompt, source=context)
 
 class PlannerAgent:
     """
@@ -531,7 +419,7 @@ class PlannerAgent:
     """
     def __init__(self):
         try:
-            self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
+            self.client = OpenAI(max_retries=0, timeout=30) if os.getenv("OPENAI_API_KEY") else None
         except openai.OpenAIError as e:
             logger.error(f"Failed to initialize OpenAI client. Is OPENAI_API_KEY set? Error: {e}")
             raise
@@ -545,7 +433,7 @@ class PlannerAgent:
     ) -> Dict:
         """Creates a revision schedule based on topics and performance."""
         logger.info("Creating revision plan...")
-        
+
         # Default exam date is 30 days from now
         if exam_date:
             try:
@@ -554,10 +442,10 @@ class PlannerAgent:
                 exam_dt = datetime.now() + timedelta(days=30)
         else:
             exam_dt = datetime.now() + timedelta(days=30)
-        
+
         days_until_exam = (exam_dt - datetime.now(exam_dt.tzinfo)).days
-        days_until_exam = max(1, days_until_exam)
-        
+        days_until_exam = min(30, max(1, days_until_exam))
+
         system_prompt = """
 You are an expert study planner. Your task is to create a revision schedule
 based on the provided study material and student performance data.
@@ -587,42 +475,18 @@ Performance data: {json.dumps(current_performance) if current_performance else "
 
 Create a revision plan that optimizes learning and retention.
 """
-        try:
-            completion = self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            )
-            data = json.loads(completion.choices[0].message.content)
-            
-            # Enhance plan with actual dates
-            plan = data.get("plan", [])
-            start_date = datetime.now()
-            for i, day_plan in enumerate(plan):
-                day_plan["date"] = (start_date + timedelta(days=i)).isoformat()
-            
-            return {
-                "plan": plan,
-                "summary": data.get("summary", ""),
-                "exam_date": exam_dt.isoformat(),
-                "days_until_exam": days_until_exam
-            }
-        except Exception as e:
-            logger.error(f"Failed to create revision plan: {e}")
-            return {
-                "plan": [],
-                "summary": f"Error creating plan: {str(e)}",
-                "exam_date": exam_dt.isoformat(),
-                "days_until_exam": days_until_exam
-            }
+        data = harness.run(self.client, "plan", system_prompt, user_prompt)
+        start = datetime.now(exam_dt.tzinfo)
+        data["plan"] = data["plan"][:days_until_exam]
+        for i, day in enumerate(data["plan"]):
+            day["date"] = (start + timedelta(days=i)).isoformat()
+            day["day"] = i + 1
+        return dict(data, exam_date=exam_dt.isoformat(), days_until_exam=days_until_exam)
 
     def get_topic_analysis(self, context: str) -> List[Dict[str, str]]:
         """Analyzes the document and extracts topics with their importance."""
         logger.info("Analyzing topics from document...")
-        
+
         system_prompt = """
 You are a study material analyzer. Extract all major topics and subtopics
 from the provided text, and assign each a weight (importance) from 1-10.
@@ -637,21 +501,7 @@ Return a JSON object with:
 Analyze this study material and extract topics:
 {context[:5000]}
 """
-        try:
-            completion = self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            )
-            data = json.loads(completion.choices[0].message.content)
-            return data.get("topics", [])
-        except Exception as e:
-            logger.error(f"Failed to analyze topics: {e}")
-            return []
-
+        return harness.run(self.client, "topics", system_prompt, user_prompt)["topics"]
 
 # ######################################################################
 # # 2. DATABASE SETUP
@@ -716,6 +566,12 @@ else:
     # PostgreSQL connection (for production)
     engine = create_engine(DATABASE_URL)
 
+class DocumentOwner(Base):
+    __tablename__ = "document_owners"
+    document_id = Column(String, primary_key=True)
+    session_hash = Column(String, nullable=False, index=True)
+
+
 Base.metadata.create_all(bind=engine)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -726,20 +582,15 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 app = FastAPI(title="Study Agent API")
 
-# --- ADD THIS: CORS MIDDLEWARE ---
-# This is required to allow your HTML frontend to call the backend.
-# For production, set CORS_ORIGINS environment variable (comma-separated URLs)
-# For development, defaults to allowing all origins
-cors_origins_env = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
-if cors_origins_env == "*":
-    origins = ["*"]
-else:
-    origins = [origin.strip() for origin in cors_origins_env.split(",")]
+origins = [origin.strip() for origin in os.getenv(
+    "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+).split(",") if origin.strip() and origin.strip() != "*"]
+harness.install_sessions(app, origins)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["*"],  # Allows all methods (GET, POST, etc.)
     allow_headers=["*"],
 )
@@ -775,8 +626,8 @@ MAX_TEXT_FOR_AI = 8000
 
 # --- Base Models ---
 class QAPair(BaseModel):
-    q: str
-    a: str
+    q: str = Field(min_length=1, max_length=3000)
+    a: str = Field(min_length=1, max_length=3000)
 
 class GradeResult(BaseModel):
     is_correct: bool
@@ -788,18 +639,18 @@ class ContextIDRequest(BaseModel):
 
 class GenerateQuizRequest(BaseModel):
     context_id: str
-    difficulty: str = "Easy"
-    num_questions: int = 5
+    difficulty: Literal["Easy", "Medium", "Hard"] = "Easy"
+    num_questions: int = Field(5, ge=1, le=20)
 
 class GradeQuizRequest(BaseModel):
-    quiz_data: List[QAPair]
-    user_answers: List[str]
+    quiz_data: List[QAPair] = Field(min_length=1, max_length=20)
+    user_answers: List[str] = Field(min_length=1, max_length=20)
     context_id: str
-    difficulty: str = "Easy"
+    difficulty: Literal["Easy", "Medium", "Hard"] = "Easy"
 
 class AskDoubtRequest(BaseModel):
     context_id: str
-    question: str
+    question: str = Field(min_length=1, max_length=1000)
 
 # --- Response Bodies ---
 class UploadResponse(BaseModel):
@@ -848,9 +699,15 @@ class PerformanceStatsResponse(BaseModel):
 # # 5. API ENDPOINTS
 # ######################################################################
 
+def owned_documents(db):
+    return db.query(Document).join(DocumentOwner, Document.id == DocumentOwner.document_id).filter(
+        DocumentOwner.session_hash == harness.owner.get()
+    )
+
+
 def get_context_text(context_id: str, db: Session) -> str:
     """Helper function to retrieve and validate context text from database."""
-    doc = db.query(Document).filter(Document.id == context_id).first()
+    doc = owned_documents(db).filter(Document.id == context_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Context ID not found. Please upload the document first.")
     return doc.text_content
@@ -869,8 +726,8 @@ def upload_document(file: UploadFile = File(...)):
     db_session = SessionLocal()
     temp_file_path = None
     try:
-        logger.info(f"Starting upload for file: {file.filename}, size: {file.size}")
-        
+
+
         # Read file content
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in {".pdf", ".docx", ".eml"}:
@@ -882,31 +739,41 @@ def upload_document(file: UploadFile = File(...)):
         if not file_content:
             raise HTTPException(400, "Empty file.")
         logger.info(f"File read successfully, size: {len(file_content)} bytes")
-        
+
+        if suffix == ".docx":
+            try:
+                with zipfile.ZipFile(io.BytesIO(file_content)) as docx_archive:
+                    entries = docx_archive.infolist()
+                    if len(entries) > 2000 or sum(e.file_size for e in entries) > 40 * 1024**2:
+                        raise HTTPException(413, "Document expands beyond permitted size.")
+            except zipfile.BadZipFile:
+                raise HTTPException(400, "Invalid DOCX archive.") from None
         # Save to temporary file
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_f:
             temp_f.write(file_content)
             temp_file_path = temp_f.name
-        
+
         logger.info(f"Temporary file created: {temp_file_path}")
-        
+
         # Extract text
         logger.info("Starting text extraction...")
         text = extractor.extract_text(temp_file_path)
+        if text and len(text) > 250000:
+            raise HTTPException(413, "Extracted document is too long.")
         logger.info(f"Text extraction completed, length: {len(text) if text else 0}")
-        
+
         # Clean up temp file
         if temp_file_path and os.path.exists(temp_file_path):
             os.unlink(temp_file_path)
             temp_file_path = None
-        
+
         if not text or not text.strip():
             logger.warning("No text extracted from document")
             raise HTTPException(status_code=400, detail="Could not extract any text from the document. The file might be empty, corrupted, or in an unsupported format.")
 
         context_id = str(uuid.uuid4())
-        logger.info(f"Generated context_id: {context_id}")
-        
+
+
         # Save to database
         doc = Document(
             id=context_id,
@@ -915,9 +782,10 @@ def upload_document(file: UploadFile = File(...)):
             text_length=len(text)
         )
         db_session.add(doc)
+        db_session.add(DocumentOwner(document_id=context_id, session_hash=harness.owner.get()))
         db_session.commit()
         logger.info(f"Document saved to database successfully")
-        
+
         return UploadResponse(
             context_id=context_id,
             filename=file.filename,
@@ -950,7 +818,7 @@ def get_flashcards(request: ContextIDRequest):
     try:
         text = get_context_text(request.context_id, db)
         flashcards = flashcard_gen.generate(text[:MAX_TEXT_FOR_AI])
-        
+
         # Save flashcards to database
         for fc in flashcards:
             flashcard = Flashcard(
@@ -960,7 +828,7 @@ def get_flashcards(request: ContextIDRequest):
             )
             db.add(flashcard)
         db.commit()
-        
+
         return FlashcardResponse(flashcards=flashcards)
     finally:
         db.close()
@@ -996,11 +864,11 @@ def grade_quiz(request: GradeQuizRequest):
             quiz_data=[item.model_dump() for item in request.quiz_data],
             user_answers=request.user_answers
         )
-        
+
         # Calculate score
         correct_count = sum(1 for r in results if r.get("is_correct", False))
         score = correct_count / len(results) if results else 0.0
-        
+
         # Save quiz result
         quiz_result = QuizResult(
             document_id=request.context_id,
@@ -1010,7 +878,7 @@ def grade_quiz(request: GradeQuizRequest):
         )
         db.add(quiz_result)
         db.commit()
-        
+
         return GradeResponse(results=results)
     finally:
         db.close()
@@ -1025,7 +893,7 @@ def ask_doubt(request: AskDoubtRequest):
         text = get_context_text(request.context_id, db)
         answer = doubt_agent.ask_question(
             question=request.question,
-            context=text 
+            context=text[:MAX_TEXT_FOR_AI]
         )
         return DoubtResponse(answer=answer.get("answer", ""), reference=answer.get("reference", ""))
     finally:
@@ -1039,7 +907,7 @@ def create_revision_plan(request: CreatePlanRequest):
     db = SessionLocal()
     try:
         text = get_context_text(request.context_id, db)
-        
+
         # Get performance data
         performance_metrics = db.query(PerformanceMetric).filter(
             PerformanceMetric.document_id == request.context_id
@@ -1051,14 +919,14 @@ def create_revision_plan(request: CreatePlanRequest):
             performance_dict[metric.topic].append(metric.score)
         # Average performance per topic
         performance_dict = {k: sum(v)/len(v) if v else 0.5 for k, v in performance_dict.items()}
-        
+
         plan_data = planner_agent.create_revision_plan(
             context=text[:MAX_TEXT_FOR_AI],
             exam_date=request.exam_date,
             topics=request.topics,
             current_performance=performance_dict if performance_dict else None
         )
-        
+
         # Save plan to database
         revision_plan = RevisionPlan(
             document_id=request.context_id,
@@ -1067,7 +935,7 @@ def create_revision_plan(request: CreatePlanRequest):
         )
         db.add(revision_plan)
         db.commit()
-        
+
         return PlanResponse(**plan_data)
     finally:
         db.close()
@@ -1092,16 +960,17 @@ def get_performance_stats(context_id: str):
     """
     db = SessionLocal()
     try:
+        get_context_text(context_id, db)
         # Quiz results
         quiz_results = db.query(QuizResult).filter(QuizResult.document_id == context_id).all()
         total_quizzes = len(quiz_results)
         avg_score = sum(q.score for q in quiz_results) / total_quizzes if total_quizzes > 0 else 0.0
-        
+
         # Flashcard stats
         flashcards = db.query(Flashcard).filter(Flashcard.document_id == context_id).all()
         total_flashcards = len(flashcards)
         mastered_flashcards = len([f for f in flashcards if f.mastery_level >= 0.8])
-        
+
         # Topic performance
         performance_metrics = db.query(PerformanceMetric).filter(
             PerformanceMetric.document_id == context_id
@@ -1112,7 +981,7 @@ def get_performance_stats(context_id: str):
                 topic_performance[metric.topic] = []
             topic_performance[metric.topic].append(metric.score)
         topic_performance = {k: sum(v)/len(v) if v else 0.0 for k, v in topic_performance.items()}
-        
+
         return PerformanceStatsResponse(
             document_id=context_id,
             total_quizzes=total_quizzes,
@@ -1131,7 +1000,7 @@ def list_documents():
     """
     db = SessionLocal()
     try:
-        documents = db.query(Document).all()
+        documents = owned_documents(db).all()
         return [{
             "id": doc.id,
             "filename": doc.filename,

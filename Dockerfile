@@ -15,7 +15,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend code
-COPY main.py .
+COPY main.py harness.py ./
 # Supply OPENAI_API_KEY at runtime only.
 
 # Expose backend port

@@ -4,6 +4,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 const api = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -16,6 +17,7 @@ export const uploadDocument = async (file) => {
   // Don't set Content-Type header - let browser set it automatically with boundary
   // Using axios directly to avoid default JSON headers
   const response = await axios.post(`${API_BASE_URL}/upload`, formData, {
+    withCredentials: true,
     headers: {
       // Let browser set Content-Type with boundary
     },
