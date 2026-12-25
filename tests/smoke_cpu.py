@@ -35,6 +35,13 @@ def image(data, status):
                    {"Content-Type":"multipart/form-data; boundary=fixture"})
 
 
+origin = "https://devcode-x.github.io"
+for path in ("/api/study", "/predict"):
+    req = Request(base.rstrip("/") + path, method="OPTIONS", headers={
+        "Origin": origin, "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type"})
+    with urlopen(req, timeout=120) as response:
+        assert response.headers["Access-Control-Allow-Origin"] == origin
 assert request("/health")["classes"] == ["Real", "Fake"]
 assert b"Study desk" in request("/")
 assert b"fetch(" in request("/ui/app.js")

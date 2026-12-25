@@ -8,6 +8,7 @@ from time import monotonic
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
@@ -20,6 +21,7 @@ DETECTOR = ROOT / "deepfake-ai"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 slot = asyncio.Lock()
 calls = deque()
+PAGES = "https://devcode-x.github.io"
 
 
 class Study(harness.Strict):
@@ -44,7 +46,7 @@ async def protect(request, call_next):
     if request.method == "POST":
         origin = request.headers.get("origin")
         host = request.headers.get("host")
-        if origin and origin not in {f"https://{host}", f"http://{host}"}:
+        if origin and origin not in {PAGES, f"https://{host}", f"http://{host}"}:
             return error(403, "Origin not allowed.")
         limit = 5300000 if request.url.path == "/predict" else 50000
         size = request.headers.get("content-length", "")
@@ -68,6 +70,11 @@ async def protect(request, call_next):
     response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                              "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
     return response
+
+
+# Wrap admission checks so allowed clients can read 4xx responses too.
+app.add_middleware(CORSMiddleware, allow_origins=[PAGES],
+                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
 @app.get("/")
